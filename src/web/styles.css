@@ -330,3 +330,5 @@ textarea.text { resize: vertical; line-height: 1.65; }
   .e-nv { width: 100%; justify-content: flex-start; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
   .e-nv .btn, .e-nv .muted { flex: none; }
 }
+.upd-warn { color: #C8372D; }
+.upd-img { display: block; width: 100%; max-width: 520px; margin: 8px 0 4px; border: 1px solid #ddd; border-radius: 10px; }
