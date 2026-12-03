@@ -1,8 +1,12 @@
 // 모의투자 일지 화면들: 일지 · 보유 종목 · 거래 모아 보기 · 달력 · 카페 이미지 · 설정
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
+const mi = <T,>(path: string, body?: unknown) => api<T>(A + path, body);
 import { copyImage, saveImages } from './imageSave';
 import type { Prefs, Toast } from './main';
+import { EconSettings } from './Econ';
+import { A, EMBED, H } from './base';
+import { UpdateKit } from './UpdateKit';
 
 // ---------- 공용 ----------
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
@@ -58,7 +62,7 @@ export function JournalPage({ date, toast }: { date: string | null; toast: Toast
   const [tradeOpen, setTradeOpen] = useState<Trade | 'new' | null>(null);
   const day = date ?? todayKST();
   const load = () =>
-    Promise.all([api<Day>(`/journal?date=${day}`), api<Account>('/account')])
+    Promise.all([mi<Day>(`/journal?date=${day}`), mi<Account>('/account')])
       .then(([x, a]) => {
         setD(x);
         setAcc(a);
@@ -76,7 +80,7 @@ export function JournalPage({ date, toast }: { date: string | null; toast: Toast
   const dirty = saved !== JSON.stringify([f, iv, pv]);
   const save = async () => {
     try {
-      await api('/journal', { date: day, ...f, indices: iv, prices: pv });
+      await mi('/journal', { date: day, ...f, indices: iv, prices: pv });
       setSaved(JSON.stringify([f, iv, pv]));
       toast(`${md(day, false)} 일지를 저장했어요`);
     } catch (e) {
@@ -84,23 +88,23 @@ export function JournalPage({ date, toast }: { date: string | null; toast: Toast
     }
   };
   const held = acc.stocks.filter((s) => s.qty > 0 || d.stocks.some((x) => x.id === s.id));
-  const go = (k: number) => (location.hash = `#/?date=${addDay(day, k)}`);
+  const go = (k: number) => (location.hash = `${H}/?date=${addDay(day, k)}`);
   return (
     <div className="journal">
       {!acc.started && (
         <div className="card notice">
           처음이시죠? <b>⚙ 설정</b>에서 <b>시작 금액</b>(예: 5,000만 원)을 먼저 넣어 주세요. 그래야 수익률이 계산돼요.
-          <a className="btn primary small" href="#/settings">시작 금액 넣기</a>
+          <a className="btn primary small" href={`${H}/settings`}>시작 금액 넣기</a>
         </div>
       )}
       <div className="dayhead">
         <button className="btn small" onClick={() => go(-1)}>◀</button>
         <h2>{md(day)}</h2>
         <button className="btn small" onClick={() => go(1)}>▶</button>
-        {day !== todayKST() && <a className="btn small" href="#/">오늘</a>}
+        {day !== todayKST() && <a className="btn small" href={`${H}/`}>오늘</a>}
         <span className="spacer" />
         <span className="muted small">총 {won(acc.total)}원 · <Chg now={acc.total} before={acc.deposit} /> 누적</span>
-        <a className="btn small" href={`#/cafe?date=${day}`}>카페 이미지</a>
+        <a className="btn small" href={`${H}/cafe?date=${day}`}>카페 이미지</a>
       </div>
 
       <section className="card scen">
@@ -213,7 +217,7 @@ function TradeForm({ date, trade, stocks, close, saved, toast }: { date: string;
   });
   const save = async () => {
     try {
-      await api('/trade', { ...f, id: trade?.id });
+      await mi('/trade', { ...f, id: trade?.id });
       toast('매매를 적었어요');
       saved();
     } catch (e) {
@@ -239,7 +243,7 @@ function TradeForm({ date, trade, stocks, close, saved, toast }: { date: string;
         {amt > 0 && <p className="muted small">금액 {won(amt)}</p>}
         <label className="blk">사유<textarea className="text" rows={3} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} placeholder="왜 샀는지 · 팔았는지" /></label>
         <div className="row" style={{ marginTop: 10 }}>
-          {trade && <button className="btn ghost small" onClick={() => confirm('이 매매를 지울까요?') && api('/trade/delete', { id: trade.id }).then(saved)}>지우기</button>}
+          {trade && <button className="btn ghost small" onClick={() => confirm('이 매매를 지울까요?') && mi('/trade/delete', { id: trade.id }).then(saved)}>지우기</button>}
           <span className="spacer" />
           <button className="btn" onClick={close}>닫기</button>
           <button className="btn primary" onClick={save}>저장</button>
@@ -254,9 +258,9 @@ export function HoldingsPage({ toast }: { toast: Toast }) {
   const [a, setA] = useState<Account | null>(null);
   const [sel, setSel] = useState<number | null>(null);
   const [det, setDet] = useState<{ stock: { name: string; link: string }; prices: { date: string; value: number }[]; trades: Trade[] } | null>(null);
-  useEffect(() => void api<Account>('/account').then(setA).catch((e) => toast(e.message, true)), []);
+  useEffect(() => void mi<Account>('/account').then(setA).catch((e) => toast(e.message, true)), []);
   useEffect(() => {
-    if (sel) api<typeof det>(`/stock?id=${sel}`).then(setDet);
+    if (sel) mi<typeof det>(`/stock?id=${sel}`).then(setDet);
   }, [sel]);
   if (!a) return <div className="loading">불러오는 중…</div>;
   const held = a.stocks.filter((s) => s.qty > 0);
@@ -308,7 +312,7 @@ export function HoldingsPage({ toast }: { toast: Toast }) {
             <thead><tr><th>날짜</th><th>대응</th><th className="r">수량</th><th className="r">가격</th><th>사유</th></tr></thead>
             <tbody>
               {[...det.trades].reverse().map((t) => (
-                <tr key={t.id} className="click" onClick={() => (location.hash = `#/?date=${t.date}`)}>
+                <tr key={t.id} className="click" onClick={() => (location.hash = `${H}/?date=${t.date}`)}>
                   <td>{md(t.date, false)}</td>
                   <td className={t.side === 'buy' ? 'up' : 'down'}>{t.side === 'buy' ? '매수' : '매도'}</td>
                   <td className="r">{fmt(t.qty)}</td>
@@ -348,7 +352,7 @@ function Chart({ prices, trades }: { prices: { date: string; value: number }[]; 
 export function TradesPage({ toast }: { toast: Toast }) {
   const [ts, setTs] = useState<Trade[] | null>(null);
   const [q, setQ] = useState('');
-  useEffect(() => void api<Trade[]>('/trades').then(setTs).catch((e) => toast(e.message, true)), []);
+  useEffect(() => void mi<Trade[]>('/trades').then(setTs).catch((e) => toast(e.message, true)), []);
   if (!ts) return <div className="loading">불러오는 중…</div>;
   const names = [...new Set(ts.map((t) => t.name))];
   const list = ts.filter((t) => !q || t.name === q);
@@ -366,7 +370,7 @@ export function TradesPage({ toast }: { toast: Toast }) {
         <thead><tr><th>날짜</th><th>종목</th><th>예상</th><th>실제</th><th>대응</th><th className="r">수량</th><th className="r">가격</th><th className="r">금액</th><th>사유</th><th>심리</th></tr></thead>
         <tbody>
           {list.map((t) => (
-            <tr key={t.id} className="click" onClick={() => (location.hash = `#/?date=${t.date}`)}>
+            <tr key={t.id} className="click" onClick={() => (location.hash = `${H}/?date=${t.date}`)}>
               <td className="nw">{md(t.date, false)}</td>
               <td><b>{t.name}</b></td>
               <td>{t.expect && DIR[t.expect]}</td>
@@ -394,7 +398,7 @@ export function CalendarPage() {
   const [edit, setEdit] = useState('');
   const [reload, setReload] = useState(0);
   const [sel, setSel] = useState<number[]>(() => { try { return JSON.parse(localStorage.getItem('mi_cal') ?? '[]'); } catch { return []; } });
-  useEffect(() => void api<NonNullable<typeof c>>(`/calendar${month ? `?month=${month}` : ''}`).then((x) => (setC(x), setMonth(x.month))), [month, reload]);
+  useEffect(() => void mi<NonNullable<typeof c>>(`/calendar${month ? `?month=${month}` : ''}`).then((x) => (setC(x), setMonth(x.month))), [month, reload]);
   if (!c) return <div className="loading">불러오는 중…</div>;
   const shown = sel.length ? c.indices.filter((i) => sel.includes(i.id)) : c.indices;
   const toggle = (id: number) => { const n = sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]; setSel(n); localStorage.setItem('mi_cal', JSON.stringify(n)); };
@@ -437,9 +441,9 @@ export function CalendarPage() {
                   <div className="lab" style={{ margin: '4px 0' }}>주요 증시 일정</div>
                   <textarea className="text" rows={3} placeholder="예: 미국 CPI 발표 (밤 10:30)" value={edit} onChange={(e) => setEdit(e.target.value)} />
                   <div className="row" style={{ marginTop: 8 }}>
-                    <a className="btn small" href={`#/?date=${date}`}>일지 열기</a>
+                    <a className="btn small" href={`${H}/?date=${date}`}>일지 열기</a>
                     <span className="spacer" />
-                    <button className="btn primary small" onClick={() => api('/schedule', { date, schedule: edit }).then(() => (setOpen(null), setReload((r) => r + 1)))}>저장</button>
+                    <button className="btn primary small" onClick={() => mi('/schedule', { date, schedule: edit }).then(() => (setOpen(null), setReload((r) => r + 1)))}>저장</button>
                   </div>
                 </div>
               )}
@@ -460,7 +464,7 @@ export function CafePage({ date, toast }: { date: string | null; toast: Toast })
   const [hideAmt, setHideAmt] = useState(localStorage.getItem('mi_hide_amt') === '1');
   const [hideQty, setHideQty] = useState(localStorage.getItem('mi_hide_qty') === '1');
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => void Promise.all([api<Day>(`/journal?date=${day}`), api<Account>('/account')]).then(([x, a]) => (setD(x), setAcc(a))), [day]);
+  useEffect(() => void Promise.all([mi<Day>(`/journal?date=${day}`), mi<Account>('/account')]).then(([x, a]) => (setD(x), setAcc(a))), [day]);
   if (!d || !acc) return <div className="loading">불러오는 중…</div>;
   const set = (k: string, v: boolean, f: (b: boolean) => void) => (f(v), localStorage.setItem(k, v ? '1' : '0'));
   const shownIdx = d.indices.filter((i) => i.value != null);
@@ -487,7 +491,7 @@ export function CafePage({ date, toast }: { date: string | null; toast: Toast })
         <div className="row wrap">
           <h3 style={{ margin: 0 }}>카페 인증 이미지</h3>
           <span className="muted small">그날 일지 한 장만</span>
-          <input className="text short" type="date" value={day} onChange={(e) => (location.hash = `#/cafe?date=${e.target.value}`)} />
+          <input className="text short" type="date" value={day} onChange={(e) => (location.hash = `${H}/cafe?date=${e.target.value}`)} />
           <span className="spacer" />
           <label className="chk"><input type="checkbox" checked={hideAmt} onChange={(e) => set('mi_hide_amt', e.target.checked, setHideAmt)} /> 금액 가리기</label>
           <label className="chk"><input type="checkbox" checked={hideQty} onChange={(e) => set('mi_hide_qty', e.target.checked, setHideQty)} /> 수량 가리기</label>
@@ -544,18 +548,24 @@ export function SettingsPage({ toast, prefs, setPrefs }: { toast: Toast; prefs: 
     }
   };
   const [a, setA] = useState<Account | null>(null);
-  const [idx, setIdx] = useState<{ id: number; name: string; link: string }[]>([]);
   const [cash, setCash] = useState({ date: todayKST(), amount: '', memo: '' });
-  const [ni, setNi] = useState('');
   const [cur, setCur] = useState('');
   const [pw, setPw] = useState('');
-  const load = () => Promise.all([api<Account>('/account'), api<typeof idx>('/indices')]).then(([x, i]) => (setA(x), setIdx(i)));
+  const load = () => mi<Account>('/account').then(setA);
   useEffect(() => void load(), []);
   const call = async (p: string, b: unknown, msg?: string) => {
     try {
-      await api(p, b);
+      await mi(p, b);
       if (msg) toast(msg);
       load();
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+  const callApp = async (p: string, b: unknown, msg?: string) => {
+    try {
+      await api(p, b);
+      if (msg) toast(msg);
     } catch (e) {
       toast((e as Error).message, true);
     }
@@ -564,11 +574,10 @@ export function SettingsPage({ toast, prefs, setPrefs }: { toast: Toast; prefs: 
   return (
     <div className="settings">
       <h2>설정</h2>
-      <section className="card">
+      {!EMBED && <section className="card">
         <h3>메뉴 켜고 끄기</h3>
         {([
-          ['real', '실제 주식', '모의투자와 따로, 실제로 가진 주식 적기'],
-          ['study', '경제 공부', '경제 기사 적기 · 예상 결과 확인 · 기사 모아 보기'],
+          ['study', '이슈브리핑', '시장 달력 · 실제 내 주식 · 경제 기사 · 기사 모아 보기'],
           ['lecture', '주간 강의 (ISSUE LOG)', "강의 파일 올리기 · 경제 용어 · 퀴즈 — 'ISSUE LOG' 주간 강의를 듣는 분만"],
         ] as const).map(([k, name, desc]) => (
           <div key={k} className="pref">
@@ -579,7 +588,7 @@ export function SettingsPage({ toast, prefs, setPrefs }: { toast: Toast; prefs: 
             </span>
           </div>
         ))}
-      </section>
+      </section>}
       <section className="card">
         <h3>시작 금액 · 돈 넣고 빼기</h3>
         <p className="muted small">모의투자 시작 금액을 넣어 주세요. 중간에 돈을 더 넣거나 뺀 것도 여기 적으면, 수익률은 넣은 돈을 빼고 계산해요. 뺄 때는 앞에 -를 붙여요.</p>
@@ -595,19 +604,7 @@ export function SettingsPage({ toast, prefs, setPrefs }: { toast: Toast; prefs: 
           </table>
         )}
       </section>
-      <section className="card">
-        <h3>일지에 적을 지수</h3>
-        <div className="row wrap">
-          {idx.map((i) => (
-            <span key={i.id} className="ichip">
-              <button className="lnk" onClick={() => { const l = prompt(`${i.name} 네이버 증권 주소 (비우면 검색)`, i.link); if (l !== null) call('/index', { id: i.id, name: i.name, link: l }); }}>{i.name}</button>
-              <button className="x" onClick={() => confirm(`${i.name}을(를) 뺄까요?`) && call('/index/hide', { id: i.id })}>×</button>
-            </span>
-          ))}
-          <input className="text short" placeholder="지수 추가 (예: 다우존스)" value={ni} onChange={(e) => setNi(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && ni.trim() && (call('/index', { name: ni }), setNi(''))} />
-          <button className="btn small" disabled={!ni.trim()} onClick={() => (call('/index', { name: ni }), setNi(''))}>+</button>
-        </div>
-      </section>
+      <EconSettings toast={toast} />
       <section className="card">
         <h3>종목</h3>
         <p className="muted small">매매를 적으면 종목이 저절로 생겨요. 이름을 누르면 네이버 증권 주소를 바꿀 수 있어요. 보유는 없고 지켜보고 싶은 종목도 여기 넣어 두면 일지에서 값을 적을 수 있어요.</p>
@@ -621,16 +618,17 @@ export function SettingsPage({ toast, prefs, setPrefs }: { toast: Toast; prefs: 
           <StockAdd add={(n) => call('/stock', { name: n }, '종목을 넣었어요')} />
         </div>
       </section>
-      <section className="card">
+      {!EMBED && <UpdateKit upstream="moamoa-money/stock-diary" storageKey="mi_repo" />}
+      {!EMBED && <section className="card">
         <h3>비밀번호 바꾸기</h3>
         <div className="row wrap">
           <input className="text short" type="password" placeholder="지금 비밀번호" value={cur} onChange={(e) => setCur(e.target.value)} />
           <input className="text short" type="password" placeholder="새 비밀번호 (6자 이상)" value={pw} onChange={(e) => setPw(e.target.value)} />
-          <button className="btn" onClick={() => call('/settings/password', { current: cur, password: pw }, '비밀번호를 바꿨어요').then(() => (setCur(''), setPw('')))}>바꾸기</button>
+          <button className="btn" onClick={() => callApp('/settings/password', { current: cur, password: pw }, '비밀번호를 바꿨어요').then(() => (setCur(''), setPw('')))}>바꾸기</button>
           <span className="spacer" />
           <button className="btn ghost" onClick={() => api('/logout', {}).then(() => location.reload())}>로그아웃</button>
         </div>
-      </section>
+      </section>}
     </div>
   );
 }
@@ -640,6 +638,95 @@ function StockAdd({ add }: { add: (n: string) => void }) {
     <>
       <input className="text short" placeholder="종목 추가" value={n} onChange={(e) => setN(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && n.trim() && (add(n), setN(''))} />
       <button className="btn small" disabled={!n.trim()} onClick={() => (add(n), setN(''))}>+</button>
+    </>
+  );
+}
+
+// ---------- 모아 보기: 일지 · 거래를 달 · 심리 · 종목 · 매수/매도 · 예상 맞음/틀림으로 ----------
+interface JRow { date: string; schedule: string; plan: string; mood: string; moodNote: string; thought: string }
+type Hit = 'o' | 'x' | 'w';
+const hitOf = (t: Trade): Hit => (!t.actual || !t.expect ? 'w' : t.actual === t.expect ? 'o' : 'x');
+const HIT: Record<Hit, string> = { o: '○ 예상 맞음', x: '✕ 예상 틀림', w: '확인 전' };
+
+export function CollectPage() {
+  const [kind, setKind] = useState<'j' | 't'>(() => (sessionStorage.getItem('mi_col_kind') === 't' ? 't' : 'j'));
+  const [f, setF] = useState<{ month: string; mood: string; name: string; side: string; hit: string }>(() => {
+    try {
+      return { month: '', mood: '', name: '', side: '', hit: '', ...JSON.parse(sessionStorage.getItem('mi_col_f') ?? '{}') };
+    } catch {
+      return { month: '', mood: '', name: '', side: '', hit: '' };
+    }
+  });
+  const [d, setD] = useState<{ journals: JRow[]; trades: Trade[] } | null>(null);
+  useEffect(() => void mi<{ journals: JRow[]; trades: Trade[] }>('/journals').then(setD), []);
+  // 뒤로 가기로 돌아와도 고르던 칩 그대로
+  useEffect(() => (sessionStorage.setItem('mi_col_f', JSON.stringify(f)), sessionStorage.setItem('mi_col_kind', kind)), [f, kind]);
+  if (!d) return <div className="loading">불러오는 중…</div>;
+  const set = (k: keyof typeof f, v: string) => setF({ ...f, [k]: f[k] === v ? '' : v });
+  const tradesOf = (date: string) => d.trades.filter((t) => t.date === date);
+  const jmood = new Map(d.journals.map((j) => [j.date, j.mood]));
+  // 지수 값만 적은 날(내용 없는 일지)은 빼고
+  const js = d.journals.filter((j) => j.plan || j.thought || j.mood || j.moodNote || tradesOf(j.date).length);
+  const src = kind === 'j' ? js : d.trades;
+  const months = [...new Set(src.map((x) => x.date.slice(0, 7)))].sort().reverse();
+  const moodOf = (x: JRow | Trade) => ('side' in x ? x.mood || jmood.get(x.date) || '' : x.mood);
+  const passBase = (x: JRow | Trade, skip?: string) => (skip === 'month' || !f.month || x.date.startsWith(f.month)) && (skip === 'mood' || !f.mood || moodOf(x) === f.mood);
+  const passT = (t: Trade, skip?: string) => passBase(t, skip) && (skip === 'name' || !f.name || t.name === f.name) && (skip === 'side' || !f.side || t.side === f.side) && (skip === 'hit' || !f.hit || hitOf(t) === f.hit);
+  const pass = (x: JRow | Trade, skip?: string) => ('side' in x ? passT(x, skip) : passBase(x, skip));
+  const count = (k: string, test: (x: JRow | Trade) => boolean) => (src as (JRow | Trade)[]).filter((x) => pass(x, k) && test(x)).length;
+  const chip = (k: keyof typeof f, v: string, label: string, test: (x: JRow | Trade) => boolean) => (
+    <button key={v} className={`e-chip ${f[k] === v ? 'on' : ''}`} onClick={() => set(k, v)}>{label} <small>{count(k, test)}</small></button>
+  );
+  const line = (label: string, k: keyof typeof f, chips: React.ReactNode) => (
+    <div className="col-line"><span className="col-lab">{label}</span><button className={`e-chip ${!f[k] ? 'on' : ''}`} onClick={() => setF({ ...f, [k]: '' })}>전체</button>{chips}</div>
+  );
+  const list = (src as (JRow | Trade)[]).filter((x) => pass(x));
+  const names = [...new Set(d.trades.map((t) => t.name))];
+  const tl = list as Trade[];
+  const nO = kind === 't' ? tl.filter((t) => hitOf(t) === 'o').length : 0;
+  const nX = kind === 't' ? tl.filter((t) => hitOf(t) === 'x').length : 0;
+  const go = (date: string) => (location.hash = `${H}/?date=${date}`);
+  return (
+    <>
+      <section className="card">
+        <div className="row">
+          <span className="seg">
+            <button className={kind === 'j' ? 'on' : ''} onClick={() => setKind('j')}>일지</button>
+            <button className={kind === 't' ? 'on' : ''} onClick={() => setKind('t')}>거래</button>
+          </span>
+          <b style={{ marginLeft: 8 }}>{kind === 'j' ? '일지' : '거래'}</b><span className="count">{list.length}</span>
+          <span className="spacer" />
+          {kind === 't' && <span className="muted small">매수 <b>{tl.filter((t) => t.side === 'buy').length}</b> · 매도 <b>{tl.filter((t) => t.side === 'sell').length}</b>{nO + nX > 0 && <> · 예상 맞힌 비율 <b>{Math.round((nO / (nO + nX)) * 100)}%</b></>}</span>}
+        </div>
+        <div className="col-chips">
+          {line('달', 'month', months.map((m) => chip('month', m, `${Number(m.slice(5))}월`, (x) => x.date.startsWith(m))))}
+          {line(kind === 'j' ? '오늘의 심리' : '심리', 'mood', MOODS.map((k) => chip('mood', k, MOOD[k], (x) => moodOf(x) === k)))}
+          {kind === 't' && line('종목', 'name', names.map((n) => chip('name', n, n, (x) => (x as Trade).name === n)))}
+          {kind === 't' && line('매매', 'side', [chip('side', 'buy', '매수', (x) => (x as Trade).side === 'buy'), chip('side', 'sell', '매도', (x) => (x as Trade).side === 'sell')])}
+          {kind === 't' && line('예상', 'hit', (['o', 'x', 'w'] as Hit[]).map((h) => chip('hit', h, HIT[h].replace('예상 ', ''), (x) => hitOf(x as Trade) === h)))}
+        </div>
+      </section>
+      <div className="col-grid">
+        {kind === 'j'
+          ? (list as JRow[]).map((j) => (
+              <article key={j.date} className="card col-card" onClick={() => go(j.date)}>
+                <div className="row"><span className="muted small">{md(j.date)}</span>{j.mood && <span className={`pill on ${j.mood}`}>{MOOD[j.mood]}</span>}</div>
+                {tradesOf(j.date).length ? tradesOf(j.date).map((t) => (
+                  <div key={t.id} className="col-t"><span className={t.side === 'buy' ? 'up' : 'down'}><b>{t.side === 'buy' ? '매수' : '매도'}</b></span> <b>{t.name}</b> <span className="muted">{fmt(t.qty)}주 · {fmt(t.price)}</span>{t.mood && <span className={`pill on ${t.mood}`}>{MOOD[t.mood]}</span>}</div>
+                )) : <div className="col-t muted">매매 없음 (관망)</div>}
+                {j.plan && <div className="cf-box"><div className="cf-lab">매매 계획</div><p className="cp">{j.plan}</p></div>}
+                {j.thought && <div className="cf-box"><div className="cf-lab">그날의 생각</div><p className="cp">{j.thought}</p></div>}
+              </article>
+            ))
+          : tl.map((t) => (
+              <article key={t.id} className="card col-card" onClick={() => go(t.date)}>
+                <div className="row"><span className="muted small">{md(t.date)}</span>{moodOf(t) && <span className={`pill on ${moodOf(t)}`}>{MOOD[moodOf(t)]}</span>}<span className="spacer" /><span className={`col-hit ${hitOf(t)}`}>{HIT[hitOf(t)]}</span></div>
+                <div className="col-t"><span className={t.side === 'buy' ? 'up' : 'down'}><b>{t.side === 'buy' ? '매수' : '매도'}</b></span> <b>{t.name}</b> <span className="muted">{fmt(t.qty)}주 · {fmt(t.price)}</span></div>
+                {t.reason && <div className="cf-box"><div className="cf-lab">사유</div><p className="cp">{t.reason}</p></div>}
+              </article>
+            ))}
+        {!list.length && <p className="muted">골라진 것이 없어요.</p>}
+      </div>
     </>
   );
 }

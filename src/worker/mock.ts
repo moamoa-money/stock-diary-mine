@@ -125,6 +125,22 @@ export async function tradesAll(env: Env) {
   return all(env, 'SELECT t.*, s.name FROM trades t JOIN stocks s ON s.id = t.stock_id ORDER BY t.date DESC, t.id DESC', [], toTrade);
 }
 
+// ---------- 지수 · 증시 일정: 이슈브리핑 › 시장과 같은 곳(econ_items · econ_values · econ_events)에 저장 ----------
+const indexItems = (env: Env) => all(env, 'SELECT i.id, i.name, i.link FROM econ_items i JOIN econ_groups g ON g.id = i.group_id WHERE g.is_stock = 0 AND g.sort >= 0 AND i.hidden = 0 ORDER BY g.sort, g.id, i.sort, i.id', [], (r) => ({ id: Number(r.id), name: String(r.name), link: String(r.link ?? '') }));
+/** 그날 증시 일정 → 줄마다 하나 */
+async function scheduleText(env: Env, date: string) {
+  return (await all(env, 'SELECT title FROM econ_events WHERE date = ? ORDER BY id', [date], (r) => String(r.title))).join('\n');
+}
+/** 줄마다 하나씩 적은 일정으로 그날 일정을 맞춤 (강의에서 온 일정도 같은 줄이 있으면 그대로 둠) */
+async function setScheduleText(env: Env, date: string, body: unknown) {
+  const lines = [...new Set(str(body, 2000).split('\n').map((x) => x.trim()).filter(Boolean))];
+  const cur = await all(env, 'SELECT id, title FROM econ_events WHERE date = ?', [date], (r) => ({ id: Number(r.id), title: String(r.title) }));
+  const stmts: D1PreparedStatement[] = [];
+  for (const c of cur) if (!lines.includes(c.title)) stmts.push(env.DB.prepare('DELETE FROM econ_events WHERE id = ?').bind(c.id));
+  for (const l of lines) if (!cur.some((c) => c.title === l)) stmts.push(env.DB.prepare('INSERT OR IGNORE INTO econ_events (date, title) VALUES (?, ?)').bind(date, l));
+  if (stmts.length) await env.DB.batch(stmts);
+}
+
 // ---------- 일지 ----------
 const MOODS = ['', 'fear', 'anxious', 'neutral', 'hope', 'greed'];
 export async function journalDay(env: Env, dateRaw: unknown) {
@@ -133,19 +149,20 @@ export async function journalDay(env: Env, dateRaw: unknown) {
     first(env, 'SELECT * FROM journals WHERE date = ?', [date], (r) => ({ schedule: String(r.schedule), plan: String(r.plan), mood: String(r.mood), moodNote: String(r.mood_note), thought: String(r.thought) })),
     all(env, 'SELECT t.*, s.name FROM trades t JOIN stocks s ON s.id = t.stock_id WHERE t.date = ? ORDER BY t.id', [date], toTrade),
     first(env, 'SELECT body FROM scenarios WHERE week = ?', [weekOf(date)], (r) => String(r.body)),
-    all(env, 'SELECT * FROM indices WHERE hidden = 0 ORDER BY sort, id', [], (r) => ({ id: Number(r.id), name: String(r.name), link: String(r.link ?? '') })),
-    all(env, 'SELECT index_id, value FROM index_values WHERE date = ?', [date], (r) => [Number(r.index_id), Number(r.value)] as const),
-    all(env, 'SELECT v.index_id, v.value FROM index_values v JOIN (SELECT index_id, MAX(date) d FROM index_values WHERE date < ? GROUP BY index_id) m ON m.index_id = v.index_id AND m.d = v.date', [date], (r) => [Number(r.index_id), Number(r.value)] as const),
+    indexItems(env),
+    all(env, 'SELECT item_id, value FROM econ_values WHERE date = ?', [date], (r) => [Number(r.item_id), Number(r.value)] as const),
+    all(env, 'SELECT v.item_id, v.value FROM econ_values v JOIN (SELECT item_id, MAX(date) d FROM econ_values WHERE date < ? GROUP BY item_id) m ON m.item_id = v.item_id AND m.d = v.date', [date], (r) => [Number(r.item_id), Number(r.value)] as const),
     all(env, 'SELECT * FROM stocks WHERE hidden = 0 ORDER BY sort, id', [], (r) => ({ id: Number(r.id), name: String(r.name), link: String(r.link ?? '') })),
     all(env, 'SELECT stock_id, value FROM prices WHERE date = ?', [date], (r) => [Number(r.stock_id), Number(r.value)] as const),
   ]);
   const v = new Map(vals);
   const p = new Map(prevVals);
   const pr = new Map(prices);
+  const schedule = await scheduleText(env, date);
   return {
     date,
     week: weekOf(date),
-    journal: j,
+    journal: j || schedule ? { ...(j ?? { plan: '', mood: '', moodNote: '', thought: '' }), schedule } : null,
     trades,
     scenario: sc ?? '',
     indices: idx.map((i) => ({ ...i, value: v.get(i.id) ?? null, prev: p.get(i.id) ?? null })),
@@ -157,14 +174,15 @@ export async function saveJournal(env: Env, b: Record<string, unknown>) {
   const date = needDate(b.date);
   const mood = MOODS.includes(String(b.mood ?? '')) ? String(b.mood ?? '') : '';
   await run(env, 'INSERT INTO journals (date, schedule, plan, mood, mood_note, thought, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(date) DO UPDATE SET schedule = excluded.schedule, plan = excluded.plan, mood = excluded.mood, mood_note = excluded.mood_note, thought = excluded.thought, updated_at = excluded.updated_at', [date, str(b.schedule, 1000), str(b.plan, 2000), mood, str(b.moodNote, 300), str(b.thought, 8000), Date.now()]);
+  if (typeof b.schedule === 'string') await setScheduleText(env, date, b.schedule);
   // 지수 값
   if (b.indices && typeof b.indices === 'object') {
     for (const [k, raw] of Object.entries(b.indices as Record<string, unknown>)) {
       const id = Number(k);
-      if (raw === '' || raw === null) await run(env, 'DELETE FROM index_values WHERE index_id = ? AND date = ?', [id, date]);
+      if (raw === '' || raw === null) await run(env, 'DELETE FROM econ_values WHERE item_id = ? AND date = ?', [id, date]);
       else {
         const n = num(raw);
-        if (n !== null) await run(env, 'INSERT INTO index_values (index_id, date, value) VALUES (?, ?, ?) ON CONFLICT(index_id, date) DO UPDATE SET value = excluded.value', [id, date, n]);
+        if (n !== null) await run(env, 'INSERT INTO econ_values (item_id, date, value, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(item_id, date) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at', [id, date, n, Date.now()]);
       }
     }
   }
@@ -206,40 +224,23 @@ export async function calendar(env: Env, monthRaw: unknown) {
   const month = typeof monthRaw === 'string' && /^\d{4}-\d{2}$/.test(monthRaw) ? monthRaw : t.slice(0, 7);
   const from = `${month}-01`;
   const to = `${month}-31`;
-  const [idx, vals, prev, trades, js] = await Promise.all([
-    all(env, 'SELECT * FROM indices WHERE hidden = 0 ORDER BY sort, id', [], (r) => ({ id: Number(r.id), name: String(r.name) })),
-    all(env, 'SELECT index_id, date, value FROM index_values WHERE date BETWEEN ? AND ? ORDER BY date', [from, to], (r) => ({ id: Number(r.index_id), date: String(r.date), value: Number(r.value) })),
-    all(env, 'SELECT v.index_id, v.value FROM index_values v JOIN (SELECT index_id, MAX(date) d FROM index_values WHERE date < ? GROUP BY index_id) m ON m.index_id = v.index_id AND m.d = v.date', [from], (r) => ({ id: Number(r.index_id), value: Number(r.value) })),
+  const [idx, vals, prev, trades, js, evs] = await Promise.all([
+    indexItems(env),
+    all(env, 'SELECT item_id, date, value FROM econ_values WHERE date BETWEEN ? AND ? ORDER BY date', [from, to], (r) => ({ id: Number(r.item_id), date: String(r.date), value: Number(r.value) })),
+    all(env, 'SELECT v.item_id, v.value FROM econ_values v JOIN (SELECT item_id, MAX(date) d FROM econ_values WHERE date < ? GROUP BY item_id) m ON m.item_id = v.item_id AND m.d = v.date', [from], (r) => ({ id: Number(r.item_id), value: Number(r.value) })),
     all(env, 'SELECT t.date, t.side, s.name FROM trades t JOIN stocks s ON s.id = t.stock_id WHERE t.date BETWEEN ? AND ? ORDER BY t.date', [from, to], (r) => ({ date: String(r.date), side: String(r.side), name: String(r.name) })),
-    all(env, 'SELECT date, mood, schedule, thought, plan FROM journals WHERE date BETWEEN ? AND ?', [from, to], (r) => ({ date: String(r.date), mood: String(r.mood), schedule: String(r.schedule), hasNote: !!(String(r.thought) || String(r.plan)) })),
+    all(env, 'SELECT date, mood, thought, plan FROM journals WHERE date BETWEEN ? AND ?', [from, to], (r) => ({ date: String(r.date), mood: String(r.mood), hasNote: !!(String(r.thought) || String(r.plan)) })),
+    all(env, 'SELECT date, title FROM econ_events WHERE date BETWEEN ? AND ? ORDER BY date, id', [from, to], (r) => ({ date: String(r.date), title: String(r.title) })),
   ]);
-  return { today: t, month, indices: idx, values: vals, prev, trades, journals: js };
-}
-
-// ---------- 설정: 지수 ----------
-export async function indicesList(env: Env) {
-  return all(env, 'SELECT * FROM indices WHERE hidden = 0 ORDER BY sort, id', [], (r) => ({ id: Number(r.id), name: String(r.name), link: String(r.link ?? '') }));
-}
-export async function saveIndex(env: Env, b: Record<string, unknown>) {
-  const name = str(b.name, 40);
-  if (!name) throw new UserError('지수 이름을 적어 주세요.');
-  if (b.id) {
-    await run(env, 'UPDATE indices SET name = ?, link = ? WHERE id = ?', [name, str(b.link, 500), Number(b.id)]);
-    return;
-  }
-  const old = await first(env, 'SELECT id FROM indices WHERE name = ?', [name], (r) => Number(r.id));
-  if (old) await run(env, 'UPDATE indices SET hidden = 0 WHERE id = ?', [old]);
-  else {
-    const max = (await first(env, 'SELECT COALESCE(MAX(sort), 0) m FROM indices', [], (r) => Number(r.m))) ?? 0;
-    await run(env, 'INSERT INTO indices (name, link, sort) VALUES (?, ?, ?)', [name, str(b.link, 500), max + 1]);
-  }
-}
-export async function hideIndex(env: Env, id: unknown) {
-  await run(env, 'UPDATE indices SET hidden = 1 WHERE id = ?', [Number(id)]);
+  // 일정은 증시 일정(econ_events)에서: 날짜마다 줄로 모음. 일정만 있는 날도 달력에 나오게
+  const sched = new Map<string, string[]>();
+  for (const e of evs) sched.set(e.date, [...(sched.get(e.date) ?? []), e.title]);
+  const journals = js.map((x) => ({ ...x, schedule: (sched.get(x.date) ?? []).join('\n') }));
+  for (const [date, list] of sched) if (!js.some((x) => x.date === date)) journals.push({ date, mood: '', hasNote: false, schedule: list.join('\n') });
+  return { today: t, month, indices: idx, values: vals, prev, trades, journals };
 }
 
 /** 달력에서 일정만 적기 (그날 일지의 다른 칸은 그대로) */
 export async function saveSchedule(env: Env, dateRaw: unknown, body: unknown) {
-  const date = needDate(dateRaw);
-  await run(env, "INSERT INTO journals (date, schedule, updated_at) VALUES (?, ?, ?) ON CONFLICT(date) DO UPDATE SET schedule = excluded.schedule, updated_at = excluded.updated_at", [date, str(body, 1000), Date.now()]);
+  await setScheduleText(env, needDate(dateRaw), body);
 }

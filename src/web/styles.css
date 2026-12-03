@@ -286,3 +286,47 @@ textarea.text { resize: vertical; line-height: 1.65; }
 .cf-mood { font-size: 13.5px; color: #4a463f; margin-left: 6px; }
 .cafe .tbl.sm { margin-top: 6px; }
 .cf-day { font-size: 12px; color: var(--muted); margin-right: 6px; }
+
+/* 큰 탭 아래 모의투자 작은 탭 (이슈브리핑과 같은 밑줄 탭) */
+.app > .e-sub { display: flex; }
+/* 모아 보기 */
+.col-chips { display: grid; gap: 8px; margin-top: 12px; }
+.col-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.col-lab { color: var(--muted); font-size: 13px; min-width: 64px; }
+.col-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; }
+.col-grid > .card { margin: 0; }
+.col-card { cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
+.col-card:hover { box-shadow: 0 6px 18px rgba(110, 95, 75, .18); }
+.col-card .row { gap: 6px; }
+.col-card .cf-box { margin: 0; }
+.col-t { display: flex; align-items: center; gap: 6px; padding: 4px 0; border-bottom: 1px solid #f0ede5; font-size: 14.5px; }
+.col-hit { border-radius: 999px; font-size: 12px; font-weight: 700; padding: 1px 9px; }
+.col-hit.o { background: #B7D9C1; color: #0F5132; }
+.col-hit.x { background: #F3D6D3; color: #C8372D; }
+.col-hit.w { background: #ECE9E0; color: var(--muted); }
+.col-card .cp { margin: 0; font-size: 14.5px; line-height: 1.65; white-space: pre-line; }
+/* 글자 로고 (공부 앱 STUDY와 같은 모양) */
+.wordmark { display: inline-block; border: 2px solid #0F5132; color: #0F5132; border-radius: 12px; padding: 4px 13px; font-weight: 800; letter-spacing: .06em; font-size: 15px; line-height: 1.4; white-space: nowrap; }
+.wordmark.big { font-size: 20px; padding: 7px 18px; border-radius: 14px; }
+/* 자동 업데이트 켜기 */
+.upd { font-size: 13px; font-weight: 700; padding: 2px 10px; border-radius: 999px; }
+.upd.on { background: #B7D9C1; color: #0F5132; }
+.upd.off { background: #F3D6D3; color: #C8372D; }
+.upd-help summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-top: 6px; }
+.upd-steps { margin: 10px 0 0; padding-left: 20px; line-height: 1.8; }
+/* 휴대폰: 로고 · 큰 탭 · 설정이 한 줄에 */
+@media (max-width: 520px) {
+  .top { flex-wrap: nowrap; gap: 6px; }
+  .top .wordmark { font-size: 12px; padding: 3px 8px; border-radius: 9px; letter-spacing: .04em; }
+  .top nav a { padding: 6px 10px; font-size: 14px; }
+  .top .gear { font-size: 0; padding: 6px 8px; }
+  .top .gear::first-letter { font-size: 18px; }
+  .app > .e-sub, .e-sub { overflow-x: auto; gap: 16px; }
+  .e-sub a { white-space: nowrap; }
+}
+@media (max-width: 520px) {
+  .e-cal-card > .row:first-child { flex-wrap: wrap; }
+  .e-month { white-space: nowrap; font-size: 17px; }
+  .e-nv { width: 100%; justify-content: flex-start; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
+  .e-nv .btn, .e-nv .muted { flex: none; }
+}
