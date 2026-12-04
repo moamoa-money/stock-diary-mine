@@ -5,7 +5,7 @@ import { api, md } from './api';
 import type { Toast } from './main';
 
 // ---------- 공용 ----------
-interface EItem { id: number; groupId: number; name: string; link: string; sort: number; hidden: boolean; currency?: Cur }
+interface EItem { id: number; groupId: number; name: string; link: string; sort: number; hidden: boolean; currency?: Cur; ticker?: string }
 type Cur = 'KRW' | 'USD';
 const money = (n: number, c: Cur = 'USD') => (c === 'USD' ? `$${fmt(n)}` : `${fmt(Math.round(n), 0)}원`);
 interface EGroup { id: number; name: string; isStock: boolean; sort: number; items: EItem[] }
@@ -34,6 +34,29 @@ const addMonth = (m: string, k: number) => {
 };
 const naver = (it: { name: string; link: string }) => it.link || `https://m.stock.naver.com/search?keyword=${encodeURIComponent(it.name)}`;
 
+// 네이버 증권 바로가기: 버튼 하나 → 누르면 목록이 펼쳐짐 (종목이 늘어도 한 칸)
+function NaverMenu({ items }: { items: { id: number; name: string; link: string }[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+  return (
+    <div className="e-nvm" ref={ref}>
+      <button className={`btn small ${open ? 'on' : ''}`} onClick={() => setOpen(!open)}>네이버 증권 ↗</button>
+      {open && (
+        <div className="e-nvm-list">
+          {items.map((it) => <a key={it.id} href={naver(it)} target="_blank" rel="noreferrer" onClick={() => setOpen(false)}>{it.name}<span>↗</span></a>)}
+          <a href="https://m.stock.naver.com/" target="_blank" rel="noreferrer" onClick={() => setOpen(false)} className="e-nvm-all">네이버 증권 첫 화면<span>↗</span></a>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // 선 아이콘 (앱 분위기에 맞게 가는 선)
 const ico = (d: React.ReactNode) => <svg className="e-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{d}</svg>;
 const IcoChart = () => ico(<><path d="M3 3v18h18" /><path d="M7 15l4-4 3 3 5-6" /></>);
@@ -61,12 +84,55 @@ function MarketPage({ toast }: { toast: Toast }) {
   return (
     <>
       <EconTodayLine key={`n${stockKey}`} />
-      <MarketCalendar toast={toast} onSaved={() => setStockKey((k) => k + 1)} />
+      <SuggestEvents key={`s${stockKey}`} toast={toast} onAdded={() => setStockKey((k) => k + 1)} />
+      <MarketCalendar key={`cal${stockKey}`} toast={toast} onSaved={() => setStockKey((k) => k + 1)} />
       <div className="e-gs">
         <StockChart key={`c${sel}-${stockKey}`} id={sel} toast={toast} onChanged={() => setStockKey((k) => k + 1)} />
         <StockPanel key={`p${stockKey}`} sel={sel} setSel={setSel} toast={toast} onChanged={() => setStockKey((k) => k + 1)} />
       </div>
     </>
+  );
+}
+
+// 이번 주 굵직한 미국 일정 추천 → 고른 것만 달력에 (두 앱 모두. 다 넣거나 '안 넣기' 하면 상자째 사라짐)
+function SuggestEvents({ toast, onAdded }: { toast: Toast; onAdded: () => void }) {
+  const [list, setList] = useState<{ date: string; title: string; details: string[]; added: boolean }[] | null>(null);
+  const [open, setOpen] = useState(false);
+  const load = () => void api<typeof list>('/econ/suggest').then(setList).catch(() => {});
+  useEffect(load, []);
+  // 다 넣었거나 '안 넣기'로 정리하면 상자째 사라짐
+  if (!list?.length || list.every((e) => e.added)) return null;
+  const left = list.filter((e) => !e.added).length;
+  const add = (e: { date: string; title: string }) =>
+    api('/econ/event', { date: e.date, title: e.title }).then(() => (toast(`${md(e.date, false)} ${e.title} 넣었어요`), onAdded())).catch((x) => toast(String(x.message ?? x), true));
+  return (
+    <section className="card e-sug">
+      <button className="e-sug-h" onClick={() => setOpen(!open)}>
+        <IcoCal s={16} /> 이번 주 미국 주요 일정 <b>{list.length}개</b>
+        {left > 0 && <span className="muted small">· 달력에 안 넣은 것 {left}개</span>}
+        <span className="spacer" />
+        <span className="muted small">{open ? '접기 ▲' : '보기 ▼'}</span>
+      </button>
+      {open && (
+        <ul className="e-sug-l">
+          {list.map((e) => (
+            <li key={e.date + e.title}>
+              <span className="e-sug-d">{md(e.date)}</span>
+              <div className="e-sug-t">
+                <b>{e.title}</b>
+                <div className="muted small">{e.details.join(' / ')}</div>
+              </div>
+              {e.added ? <span className="muted small">✓ 달력에 있음</span> : (
+                <span className="row" style={{ gap: 6 }}>
+                  <button className="btn small" onClick={() => add(e)}>달력에 넣기</button>
+                  <button className="btn ghost small" onClick={() => void api('/econ/suggest/skip', { date: e.date, title: e.title }).then(load)}>안 넣기</button>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -112,13 +178,7 @@ function MarketCalendar({ toast, onSaved }: { toast: Toast; onSaved: () => void 
         <button className="btn small" onClick={() => setMonth(addMonth(m.month, 1))}>▶</button>
         {m.month !== m.today.slice(0, 7) && <button className="btn small" onClick={() => setMonth(m.today.slice(0, 7))}>이번 달</button>}
         <span className="spacer" />
-        <span className="e-nv">
-          <span className="muted small">네이버 증권</span>
-          {group?.items.map((it) => (
-            <a key={it.id} className="btn small" href={naver(it)} target="_blank" rel="noreferrer">{it.name} ↗</a>
-          ))}
-          <a className="btn small" href="https://m.stock.naver.com/" target="_blank" rel="noreferrer">전체 ↗</a>
-        </span>
+        <NaverMenu items={group?.items ?? []} />
       </div>
       <div className="e-chips">
         <button className={`e-chip ${valid.length === 0 ? 'on' : ''}`} onClick={() => save([])}>전체</button>
@@ -488,8 +548,8 @@ function ArticleBody({ a }: { a: Partial<Article> }) {
   if (!has && !a.thought) return <div className="e-athought"><span className="muted">아직 적은 내용이 없어요</span></div>;
   return (
     <div className="e-afields">
-      {FIELDS.map(([k, label]) => (a[k] ?? '').trim() ? <div key={k} className="e-af"><b>{label}</b><div>{a[k]}</div></div> : null)}
       {a.thought && <div className="e-af"><b>내 생각</b><div>{a.thought}</div></div>}
+      {FIELDS.map(([k, label]) => (a[k] ?? '').trim() ? <div key={k} className="e-af"><b>{label}</b><div>{a[k]}</div></div> : null)}
     </div>
   );
 }
@@ -571,7 +631,7 @@ function ArticleBox({ s, reload, toast }: { s: Study; reload: () => void; toast:
               <span className="muted small">{md(a.date, false)}</span> <b>{a.title}</b>{a.hit === 'o' && <span className="e-hit o">○</span>}{a.hit === 'x' && <span className="e-hit x">✕</span>}
               {a.keywords && a.keywords.split(',').map((k) => k.trim()).filter(Boolean).map((k) => <span key={k} className="e-kw">{k}</span>)}
               <button className="e-del" title="지우기" onClick={(e) => (e.stopPropagation(), del(a.id))}>×</button>
-              {(a.cause || a.thought) && <div className="e-athin">{a.cause || a.thought}</div>}
+              {(a.thought || a.cause) && <div className="e-athin">{a.thought || a.cause}</div>}
             </li>
           ))}
           {!s.articles.length && <li className="muted">아직 없어요</li>}
@@ -599,9 +659,14 @@ function ArticleBox({ s, reload, toast }: { s: Study; reload: () => void; toast:
             {f.url && <a className="btn small" href={f.url} target="_blank" rel="noreferrer">열기</a>}
           </div>
           <input className="text" style={{ marginTop: 6 }} placeholder="키워드, 쉼표로 (예: 금리, 고용, FOMC)" value={f.keywords ?? ''} onChange={(e) => edit({ ...f, keywords: e.target.value })} />
-          {FIELDS.map(([k, label, ph]) => (
-            <label key={k} className="e-blk e-flabel">{label}<textarea className="text" rows={2} placeholder={ph} value={f[k] ?? ''} onChange={(e) => edit({ ...f, [k]: e.target.value })} /></label>
-          ))}
+          <label className="e-blk e-flabel">내 생각<textarea className="text" rows={3} placeholder="이 기사를 보고 든 내 생각 (이것만 적어도 돼요)" value={f.thought ?? ''} onChange={(e) => edit({ ...f, thought: e.target.value })} /></label>
+          {/* 원인 · 시장의 해석 · 수혜주와 피해주는 자세히 쓰고 싶을 때만 (적은 칸만 저장 화면에 보임) */}
+          <details className="e-more" open={FIELDS.some(([k]) => (f[k] ?? '').trim())}>
+            <summary>자세히 쓰기 <span className="muted small">원인 · 시장의 해석 · 수혜주와 피해주</span></summary>
+            {FIELDS.map(([k, label, ph]) => (
+              <label key={k} className="e-blk e-flabel">{label}<textarea className="text" rows={2} placeholder={ph} value={f[k] ?? ''} onChange={(e) => edit({ ...f, [k]: e.target.value })} /></label>
+            ))}
+          </details>
           <div className="row" style={{ marginTop: 8 }}>
             <span className="muted small">{f.date && f.date !== s.today ? `${md(f.date)} 기사 고치는 중` : md(s.today)}</span>
             {f.id && <button className="btn ghost small" onClick={() => (setF(JSON.parse(saved ?? '{}')), setEditing(false))}>취소</button>}
@@ -907,9 +972,14 @@ function Viewer({ id, close }: { id: number; close: () => void }) {
 // ---------- 오늘 화면 한 줄 ----------
 export function EconTodayLine() {
   const [d, setD] = useState<{ missing: string[]; termsDue: number; quizDue: number; events: { date: string; title: string }[]; lastLecture: { brief: string[]; title: string } | null } | null>(null);
+  // 자동 불러오기: 채워진 값은 '확인하기'로, 자동 항목은 '남음'에서 뺌 (주소가 없는 예전 판이면 조용히 건너뜀)
+  const [au, setAu] = useState<{ fresh: string[]; autoNames: string[] } | null>(null);
   useEffect(() => void api<typeof d>('/econ/today').then(setD).catch(() => {}), []);
+  useEffect(() => void api<{ fresh: string[]; autoNames: string[] }>('/econ/auto').then(setAu).catch(() => {}), []);
   if (!d) return null;
   const items: React.ReactNode[] = [];
+  if (au?.fresh.length) items.push(<a key="a" className="e-note" href="#/econ" onClick={(e) => { e.preventDefault(); void api('/econ/auto/seen', {}).catch(() => {}); setAu({ ...au, fresh: [] }); document.querySelector('.e-cal-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}><IcoChart /> 시장 값 <b>{au.fresh.length}개</b> 자동으로 채워졌어요 <span className="muted small">({au.fresh.slice(0, 4).join(' · ')}{au.fresh.length > 4 ? ' …' : ''})</span><span className="spacer" /><span className="btn primary small">확인하기</span></a>);
+  if (au) d.missing = d.missing.filter((n) => !au.autoNames.includes(n));
   if (d.missing.length) items.push(<a key="m" className="e-note" href="#/econ" onClick={(e) => (e.preventDefault(), (document.querySelector('.e-cd.today') as HTMLElement | null)?.click())}><IcoChart /> 오늘 시장 값 <b>{d.missing.length}개</b> 남음 <span className="muted small">({d.missing.slice(0, 4).join(' · ')}{d.missing.length > 4 ? ' …' : ''})</span><span className="spacer" /><span className="btn primary small">적기</span></a>);
   if (d.termsDue || d.quizDue) items.push(<a key="s" className="e-note" href="#/econ/study"><IcoBook /> 경제 복습: {d.termsDue ? `용어 ${d.termsDue}개` : ''}{d.termsDue && d.quizDue ? ' · ' : ''}{d.quizDue ? `퀴즈 ${d.quizDue}문제` : ''}<span className="spacer" /><span className="btn small">하러 가기</span></a>);
   if (d.events.length) items.push(<div key="e" className="e-note soft"><IcoCal s={16} /> 다가오는 일정 {d.events.slice(0, 3).map((e) => `${md(e.date, false)} ${e.title}`).join(' · ')}</div>);
@@ -933,32 +1003,74 @@ export function EconSettings({ toast }: { toast: Toast }) {
       toast((e as Error).message, true);
     }
   };
-  const sorted = useMemo(() => gs ?? [], [gs]);
+  // 묶음 순서: 손잡이(≡)를 꾹 누른 채 위아래로 끌기 → 놓으면 저장 (가계부 카테고리와 같은 방식)
+  const [drag, setDrag] = useState<{ id: number; ids: number[]; moved: boolean } | null>(null);
+  const [nameEdit, setNameEdit] = useState<{ id: number; v: string } | null>(null); // 묶음 이름: 눌러서 그 자리에서 고치기
+  const sorted = useMemo(() => (drag && gs ? drag.ids.map((id) => gs.find((g) => g.id === id)!).filter(Boolean) : gs ?? []), [gs, drag]);
+  const dragStart = (e: React.PointerEvent, id: number) => {
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    setDrag({ id, ids: (gs ?? []).map((g) => g.id), moved: false });
+  };
+  const dragMove = (e: React.PointerEvent) => {
+    if (!drag) return;
+    const over = Number((document.elementFromPoint(e.clientX, e.clientY)?.closest('tr[data-grp]') as HTMLElement | null)?.dataset.grp);
+    if (!over || over === drag.id) return;
+    const from = drag.ids.indexOf(drag.id), to = drag.ids.indexOf(over);
+    const ids = drag.ids.filter((x) => x !== drag.id);
+    ids.splice(to > from ? ids.indexOf(over) + 1 : ids.indexOf(over), 0, drag.id);
+    setDrag({ ...drag, ids, moved: true });
+  };
+  const dragEnd = async () => {
+    if (!drag) return;
+    const d = drag;
+    if (!d.moved) return setDrag(null);
+    await call('/econ/group/order', { ids: d.ids });
+    setTimeout(() => setDrag(null), 300); // 새 순서가 올 때까지 끌어 둔 순서 유지
+  };
   if (!gs) return null;
   return (
     <section className="card">
       <h3>이슈브리핑 · 시장 묶음 (지수 · 실제 내 주식)</h3>
       <p className="muted small">한국·미국·원자재 묶음의 지수는 시장 달력과 모의투자 일지에 함께 나와요. 내 주식 묶음에는 실제로 가진 종목(원/달러). 시장 달력에서 묶음별로 보고 적어요. 항목 이름을 누르면 네이버 증권 주소를 바꿀 수 있어요. 뺀 항목의 지난 값은 남아 있어서 같은 이름으로 다시 넣으면 이어져요.</p>
+      <details className="e-auto-help">
+        <summary>자동 불러오기란?</summary>
+        <p className="muted small">'자동' 표시가 있는 항목은 앱을 열 때 야후 파이낸스에서 하루 종가를 불러와 시장 달력에 채움(직접 고친 값은 그대로). '직접' 표시를 누르고 티커를 넣으면 그 항목도 자동.</p>
+        <img className="e-auto-img" src="/ticker-help.png" alt="야후 파이낸스 화면: 삼성전자 이름 옆 괄호 안 005930.KS가 티커" />
+      </details>
       <table className="e-tbl">
         <tbody>
           {sorted.map((g, gi) => (
             <Fragment key={g.id}>
-              <tr>
+              <tr data-grp={g.id} className={drag?.id === g.id ? 'dragging' : ''}>
                 <td className="nw">
-                  <b>{g.name}</b> {g.isStock && <span className="e-kw">내 주식</span>}
-                  <div>
-                    <button className="btn ghost small" disabled={gi === 0} onClick={() => call('/econ/move', { kind: 'group', id: g.id, dir: 'up' })}>↑</button>
-                    <button className="btn ghost small" disabled={gi === sorted.length - 1} onClick={() => call('/econ/move', { kind: 'group', id: g.id, dir: 'down' })}>↓</button>
-                    <button className="btn ghost small" onClick={() => { const n = prompt('묶음 이름', g.name); if (n) call('/econ/group', { id: g.id, name: n }); }}>이름</button>
-                    {g.items.length === 0 && <button className="btn ghost small" onClick={() => call('/econ/group/delete', { id: g.id }, '묶음을 지웠어요')}>지우기</button>}
-                  </div>
+                  <span className="drag-handle" title="꾹 누른 채 위아래로 끌면 순서가 바뀌어요" onPointerDown={(e) => dragStart(e, g.id)} onPointerMove={dragMove} onPointerUp={dragEnd} onPointerCancel={dragEnd}>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+                  </span>
+                  {nameEdit?.id === g.id ? (
+                    <input className="text short e-grp-in" autoFocus value={nameEdit.v} onChange={(e) => setNameEdit({ id: g.id, v: e.target.value })}
+                      onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setNameEdit(null); }}
+                      onBlur={() => { const v = nameEdit.v.trim(); setNameEdit(null); if (v && v !== g.name) call('/econ/group', { id: g.id, name: v }); }} />
+                  ) : (
+                    <button className="e-grp-name" title="눌러서 묶음 이름 바꾸기" onClick={() => setNameEdit({ id: g.id, v: g.name })}>
+                      <b>{g.name}</b>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+                    </button>
+                  )}{' '}
+                  {g.isStock && <span className="e-kw">내 주식</span>}
+                  {g.items.length === 0 && (
+                    <div className="e-grp-btns">
+                      <button className="btn ghost small" onClick={() => call('/econ/group/delete', { id: g.id }, '묶음을 지웠어요')}>지우기</button>
+                    </div>
+                  )}
                 </td>
                 <td>
                   {g.items.map((it, ii) => (
                     <span key={it.id} className="e-ichip">
                       <button className="lnk" onClick={() => { const l = prompt(`${it.name} 네이버 증권 주소 (비우면 검색)`, it.link); if (l !== null) call('/econ/item', { id: it.id, name: it.name, link: l }); }}>{it.name}</button>
+                      {it.ticker !== undefined && <button className={`e-auto ${it.ticker ? 'on' : ''}`} title={it.ticker ? `자동으로 불러옴 (티커 ${it.ticker}) — 눌러서 바꾸기` : '직접 적는 항목 — 눌러서 티커를 넣으면 자동으로 불러옴'} onClick={() => { const t = prompt(`${it.name} 티커\n(예: 애플은 AAPL, 삼성전자는 005930.KS, 코스닥 종목은 번호 뒤에 .KQ)\n비우면 자동으로 안 불러오고 직접 적어요.`, it.ticker); if (t !== null) call('/econ/item', { id: it.id, ticker: t }, t.trim() ? `${it.name}: 자동으로 불러올게요` : `${it.name}: 직접 적기로 바꿨어요`); }}>{it.ticker ? '자동' : '직접'}</button>}
                       {g.isStock && <button className="x" title="원/달러 바꾸기" onClick={() => call('/econ/item', { id: it.id, name: it.name, link: it.link, currency: it.currency === 'KRW' ? 'USD' : 'KRW' })}>{it.currency === 'KRW' ? '원' : '$'}</button>}
-                      {ii > 0 && <button className="x" title="앞으로" onClick={() => call('/econ/move', { kind: 'item', id: it.id, dir: 'up' })}>‹</button>}
+                      {ii > 0 && <button className="x" title="한 칸 앞으로 옮기기" onClick={() => call('/econ/move', { kind: 'item', id: it.id, dir: 'up' })}>←</button>}
                       <button className="x" title="빼기" onClick={() => confirm(`${it.name}을(를) 뺄까요?`) && call('/econ/item/hide', { id: it.id })}>×</button>
                     </span>
                   ))}
@@ -992,10 +1104,12 @@ export function useEconBadge(dep: string, on: boolean) {
   const [n, setN] = useState(0);
   useEffect(() => {
     if (!on) return; // 로그인 전에 부르면 로그인 화면이 새로고침되어 버림
-    fetch('/api/econ/today', { credentials: 'same-origin' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d && setN(d.missing.length + d.termsDue + d.quizDue))
-      .catch(() => {});
+    const get = (p: string) => fetch(p, { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    Promise.all([get('/api/econ/today'), get('/api/econ/auto')]).then(([d, au]) => {
+      if (!d) return;
+      const miss = au ? d.missing.filter((x: string) => !au.autoNames.includes(x)) : d.missing;
+      setN(miss.length + d.termsDue + d.quizDue + (au?.fresh.length ? 1 : 0));
+    });
   }, [dep, on]);
   return n;
 }

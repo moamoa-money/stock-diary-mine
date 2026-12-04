@@ -59,6 +59,35 @@ const MOCK = [
   ['/cafe', '카페 이미지'],
 ] as const;
 
+// 업데이트 소식: 새 기능이 들어오면 한 번만 가운데 창으로 알림 (확인을 눌러야 닫힘). 새 소식이 생기면 NEWS.id를 바꾸고 줄만 고치기
+const NEWS = {
+  id: '2026-12-auto',
+  lines: [
+    ['시장 값 자동 불러오기 · 일정 한눈에', '앱을 열면 지수·유가·금·환율·미국 종목 종가가 시장 달력에 저절로 채워져요(직접 적은 값은 그대로). 이번 주 굵직한 미국 일정은 골라서 달력에 넣고, 일지에서 이번 주 전체 일정을 한눈에 봐요.'],
+    ['모의투자 공지', '일지 맨 위에 대회 기간·매매 가능/불가 종목을 적어 두면 늘 보여요.'],
+    ['주간 매매 일지', "시나리오를 오를 때/내릴 때로 나눠 적고, 일지 맨 아래 '이번 주 돌아보기'에서 계좌 점검·피드백을 적어요."],
+    ['한 달 일지 복사', '모아 보기에서 한 달 일지를 글로 복사해 AI에게 피드백을 받아 보세요.'],
+  ],
+};
+function UpdateNews() {
+  const [show, setShow] = useState(false);
+  useEffect(() => void api<{ seen: string }>(`/news?id=${NEWS.id}`).then((r) => setShow(r.seen !== NEWS.id)).catch(() => {}), []);
+  if (!show) return null;
+  const ok = () => (setShow(false), void api('/news/seen', { id: NEWS.id }).catch(() => {}));
+  return (
+    <div className="modal news">
+      <section className="card news-card" role="dialog" aria-label="업데이트 소식">
+        <div className="news-tag">업데이트</div>
+        <h2>새로워졌어요</h2>
+        <ol>
+          {NEWS.lines.map(([t, d]) => <li key={t}><b>{t}</b><span>{d}</span></li>)}
+        </ol>
+        <button className="btn primary news-ok" onClick={ok}>확인</button>
+      </section>
+    </div>
+  );
+}
+
 function App() {
   const [st, setSt] = useState<{ setup: boolean; in: boolean; prefs: Prefs | null } | null>(null);
   const [toastMsg, setToastMsg] = useState<{ msg: string; bad: boolean } | null>(null);
@@ -104,6 +133,7 @@ function App() {
         </div>
       )}
       <main>{page}</main>
+      <UpdateNews />
       {toastMsg && <div className={`toast ${toastMsg.bad ? 'bad' : ''}`}>{toastMsg.msg}</div>}
     </div>
   );

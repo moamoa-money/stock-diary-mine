@@ -141,6 +141,24 @@ async function setScheduleText(env: Env, date: string, body: unknown) {
   if (stmts.length) await env.DB.batch(stmts);
 }
 
+// ---------- 모의투자 공지 (각자 적기) ----------
+export type Notice = { title: string; start: string; end: string; allowed: string; banned: string; memo: string };
+export async function getNotice(env: Env): Promise<Notice | null> {
+  const n = await first(env, 'SELECT * FROM mock_notices WHERE id = 1', [], (r) => ({
+    title: String(r.title), start: String(r.start_date), end: String(r.end_date), allowed: String(r.allowed),
+    banned: String(r.banned), memo: String(r.memo),
+  }));
+  return n && (n.title || n.start || n.end || n.allowed || n.banned || n.memo) ? n : null;
+}
+export async function saveNotice(env: Env, b: Record<string, unknown>) {
+  const d = (x: unknown) => (isDate(x) ? String(x) : '');
+  const start = d(b.start), end = d(b.end);
+  if (start && end && start > end) throw new UserError('끝나는 날이 시작하는 날보다 빨라요.');
+  await run(env, `INSERT INTO mock_notices (id, title, start_date, end_date, allowed, banned, memo, updated_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET title = excluded.title, start_date = excluded.start_date, end_date = excluded.end_date, allowed = excluded.allowed, banned = excluded.banned, memo = excluded.memo, updated_at = excluded.updated_at`,
+    [str(b.title, 60), start, end, str(b.allowed, 300), str(b.banned, 300), str(b.memo, 500), Date.now()]);
+}
+
 // ---------- 일지 ----------
 const MOODS = ['', 'fear', 'anxious', 'neutral', 'hope', 'greed'];
 export async function journalDay(env: Env, dateRaw: unknown) {
@@ -148,7 +166,7 @@ export async function journalDay(env: Env, dateRaw: unknown) {
   const [j, trades, sc, idx, vals, prevVals, stocks, prices] = await Promise.all([
     first(env, 'SELECT * FROM journals WHERE date = ?', [date], (r) => ({ schedule: String(r.schedule), plan: String(r.plan), mood: String(r.mood), moodNote: String(r.mood_note), thought: String(r.thought) })),
     all(env, 'SELECT t.*, s.name FROM trades t JOIN stocks s ON s.id = t.stock_id WHERE t.date = ? ORDER BY t.id', [date], toTrade),
-    first(env, 'SELECT body FROM scenarios WHERE week = ?', [weekOf(date)], (r) => String(r.body)),
+    first(env, 'SELECT body, up, down FROM scenarios WHERE week = ?', [weekOf(date)], (r) => ({ body: String(r.body), up: String(r.up ?? ''), down: String(r.down ?? '') })),
     indexItems(env),
     all(env, 'SELECT item_id, value FROM econ_values WHERE date = ?', [date], (r) => [Number(r.item_id), Number(r.value)] as const),
     all(env, 'SELECT v.item_id, v.value FROM econ_values v JOIN (SELECT item_id, MAX(date) d FROM econ_values WHERE date < ? GROUP BY item_id) m ON m.item_id = v.item_id AND m.d = v.date', [date], (r) => [Number(r.item_id), Number(r.value)] as const),
@@ -159,12 +177,21 @@ export async function journalDay(env: Env, dateRaw: unknown) {
   const p = new Map(prevVals);
   const pr = new Map(prices);
   const schedule = await scheduleText(env, date);
+  // 그 주(월~일) 증시 일정 전부 — 일지 쓸 때 이번 주 흐름 참고용
+  const mon = weekOf(date);
+  const sun = new Date(Date.parse(`${mon}T00:00:00Z`) + 6 * 86400e3).toISOString().slice(0, 10);
+  const weekEvents = await all(env, 'SELECT date, title FROM econ_events WHERE date BETWEEN ? AND ? ORDER BY date, id', [mon, sun], (r) => ({ date: String(r.date), title: String(r.title) }));
   return {
     date,
     week: weekOf(date),
     journal: j || schedule ? { ...(j ?? { plan: '', mood: '', moodNote: '', thought: '' }), schedule } : null,
     trades,
-    scenario: sc ?? '',
+    scenario: sc?.body ?? '',
+    scenarioUp: sc?.up ?? '',
+    scenarioDown: sc?.down ?? '',
+    review: await weekReview(env, weekOf(date)),
+    weekEvents,
+    notice: await getNotice(env),
     indices: idx.map((i) => ({ ...i, value: v.get(i.id) ?? null, prev: p.get(i.id) ?? null })),
     stocks: stocks.map((s) => ({ ...s, price: pr.get(s.id) ?? null })),
   };
@@ -179,10 +206,12 @@ export async function saveJournal(env: Env, b: Record<string, unknown>) {
   if (b.indices && typeof b.indices === 'object') {
     for (const [k, raw] of Object.entries(b.indices as Record<string, unknown>)) {
       const id = Number(k);
-      if (raw === '' || raw === null) await run(env, 'DELETE FROM econ_values WHERE item_id = ? AND date = ?', [id, date]);
+      // 빈칸: 직접 적은 값만 지움 (자동으로 채운 값은 화면을 열어 둔 사이에 들어온 것일 수 있어서 남김)
+      if (raw === '' || raw === null) await run(env, 'DELETE FROM econ_values WHERE item_id = ? AND date = ? AND auto = 0', [id, date]);
       else {
         const n = num(raw);
-        if (n !== null) await run(env, 'INSERT INTO econ_values (item_id, date, value, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(item_id, date) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at', [id, date, n, Date.now()]);
+        // 값을 바꿨을 때만 '직접 적은 값'(auto = 0)으로 — 자동 값을 그대로 다시 저장하면 자동 표시 유지
+        if (n !== null) await run(env, 'INSERT INTO econ_values (item_id, date, value, updated_at, auto) VALUES (?, ?, ?, ?, 0) ON CONFLICT(item_id, date) DO UPDATE SET auto = CASE WHEN econ_values.value = excluded.value THEN econ_values.auto ELSE 0 END, value = excluded.value, updated_at = CASE WHEN econ_values.value = excluded.value THEN econ_values.updated_at ELSE excluded.updated_at END', [id, date, n, Date.now()]);
       }
     }
   }
@@ -197,12 +226,105 @@ export async function saveJournal(env: Env, b: Record<string, unknown>) {
       }
     }
   }
-  if (typeof b.scenario === 'string') await saveScenario(env, weekOf(date), b.scenario);
+  if (typeof b.scenario === 'string') await saveScenario(env, weekOf(date), b.scenario, b.scenarioUp, b.scenarioDown);
+  if (b.review && typeof b.review === 'object') await saveReview(env, weekOf(date), b.review as Record<string, unknown>);
 }
-export async function saveScenario(env: Env, week: string, body: unknown) {
+export async function saveScenario(env: Env, week: string, body: unknown, upRaw?: unknown, downRaw?: unknown) {
   const t = str(body, 3000);
-  if (!t) await run(env, 'DELETE FROM scenarios WHERE week = ?', [week]);
-  else await run(env, 'INSERT INTO scenarios (week, body, updated_at) VALUES (?, ?, ?) ON CONFLICT(week) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at', [week, t, Date.now()]);
+  const cur = await first(env, 'SELECT up, down FROM scenarios WHERE week = ?', [week], (r) => ({ up: String(r.up ?? ''), down: String(r.down ?? '') }));
+  const up = upRaw === undefined ? cur?.up ?? '' : str(upRaw, 2000);
+  const down = downRaw === undefined ? cur?.down ?? '' : str(downRaw, 2000);
+  if (!t && !up && !down) await run(env, 'DELETE FROM scenarios WHERE week = ?', [week]);
+  else await run(env, 'INSERT INTO scenarios (week, body, up, down, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(week) DO UPDATE SET body = excluded.body, up = excluded.up, down = excluded.down, updated_at = excluded.updated_at', [week, t, up, down, Date.now()]);
+}
+
+// ---------- 이번 주 돌아보기 (계좌 점검 · 피드백) ----------
+export async function weekReview(env: Env, week: string) {
+  const sun = new Date(Date.parse(`${week}T00:00:00Z`) + 6 * 86400e3).toISOString().slice(0, 10);
+  const [r, ts] = await Promise.all([
+    first(env, 'SELECT * FROM week_reviews WHERE week = ?', [week], (x) => ({ holdNote: String(x.hold_note), judge: String(x.judge), mood: String(x.mood), feedback: String(x.feedback) })),
+    all(env, 'SELECT side, expect, actual FROM trades WHERE date BETWEEN ? AND ?', [week, sun], (x) => ({ side: String(x.side), expect: String(x.expect), actual: String(x.actual) })),
+  ]);
+  const checked = ts.filter((t) => t.expect && t.actual);
+  return {
+    week, end: sun,
+    holdNote: r?.holdNote ?? '', judge: r?.judge ?? '', mood: r?.mood ?? '', feedback: r?.feedback ?? '',
+    buys: ts.filter((t) => t.side === 'buy').length, sells: ts.filter((t) => t.side === 'sell').length,
+    hit: checked.filter((t) => t.expect === t.actual).length, checked: checked.length,
+  };
+}
+async function saveReview(env: Env, week: string, b: Record<string, unknown>) {
+  const judge = b.judge === 'o' || b.judge === 'x' ? b.judge : '';
+  const mood = b.mood === 'keep' || b.mood === 'shaken' ? b.mood : '';
+  const hold = str(b.holdNote, 2000), fb = str(b.feedback, 2000);
+  if (!hold && !fb && !judge && !mood) await run(env, 'DELETE FROM week_reviews WHERE week = ?', [week]);
+  else await run(env, 'INSERT INTO week_reviews (week, hold_note, judge, mood, feedback, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(week) DO UPDATE SET hold_note = excluded.hold_note, judge = excluded.judge, mood = excluded.mood, feedback = excluded.feedback, updated_at = excluded.updated_at', [week, hold, judge, mood, fb, Date.now()]);
+}
+
+// ---------- 한 달 일지 글로 모으기 (AI 피드백용 · 지수·공부 기록은 뺌) ----------
+const WD = ['일', '월', '화', '수', '목', '금', '토'];
+const mdK = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}(${WD[new Date(`${d}T00:00:00Z`).getUTCDay()]})`;
+const wonK = (n: number) => Math.round(n).toLocaleString('ko-KR');
+const DIRK: Record<string, string> = { up: '상승', down: '하락', flat: '보합' };
+const MOODK: Record<string, string> = { fear: '공포', anxious: '불안', neutral: '중립', hope: '기대', greed: '탐욕' };
+export async function monthText(env: Env, monthRaw: unknown) {
+  const month = typeof monthRaw === 'string' && /^\d{4}-\d{2}$/.test(monthRaw) ? monthRaw : today().slice(0, 7);
+  const from = `${month}-01`, to = `${month}-31`;
+  const [js, ts, evs, acc] = await Promise.all([
+    all(env, 'SELECT * FROM journals WHERE date BETWEEN ? AND ? ORDER BY date', [from, to], (r) => ({ date: String(r.date), plan: String(r.plan), mood: String(r.mood), moodNote: String(r.mood_note), thought: String(r.thought) })),
+    all(env, 'SELECT t.*, s.name FROM trades t JOIN stocks s ON s.id = t.stock_id WHERE t.date BETWEEN ? AND ? ORDER BY t.date, t.id', [from, to], toTrade),
+    all(env, 'SELECT date, title FROM econ_events WHERE date BETWEEN ? AND ? ORDER BY date, id', [from, to], (r) => ({ date: String(r.date), title: String(r.title) })),
+    account(env),
+  ]);
+  const weeks = [...new Set([...js.map((j) => weekOf(j.date)), ...ts.map((t) => weekOf(t.date)), weekOf(from)])].sort();
+  const [y, m] = month.split('-').map(Number);
+  const L: string[] = [];
+  L.push(`[${y}년 ${m}월 모의투자 일지]`);
+  if (acc.started) L.push(`누적: 시작 금액 ${wonK(acc.deposit)}원 → 지금 ${wonK(acc.total)}원 (${acc.total >= acc.deposit ? '▲' : '▼'}${Math.abs(((acc.total - acc.deposit) / acc.deposit) * 100).toFixed(2)}%)`);
+  const checked = ts.filter((t) => t.expect && t.actual);
+  L.push(`이번 달 매매 ${ts.length}번 (매수 ${ts.filter((t) => t.side === 'buy').length} · 매도 ${ts.filter((t) => t.side === 'sell').length})${checked.length ? ` · 예상 맞힌 비율 ${checked.filter((t) => t.expect === t.actual).length}/${checked.length}` : ''}`);
+  const mc = Object.entries(MOODK).map(([k, v]) => [v, ts.filter((t) => t.mood === k).length] as const).filter(([, n]) => n);
+  if (mc.length) L.push(`매매할 때 심리: ${mc.map(([v, n]) => `${v} ${n}`).join(' · ')}`);
+  for (const w of weeks) {
+    const sun = new Date(Date.parse(`${w}T00:00:00Z`) + 6 * 86400e3).toISOString().slice(0, 10);
+    const sc = await first(env, 'SELECT body, up, down FROM scenarios WHERE week = ?', [w], (r) => ({ body: String(r.body), up: String(r.up ?? ''), down: String(r.down ?? '') }));
+    const rv = await weekReview(env, w);
+    const days = [...new Set([...js.map((j) => j.date), ...ts.map((t) => t.date)])].filter((d) => d >= w && d <= sun && d.startsWith(month)).sort();
+    if (!sc && !days.length && !rv.holdNote && !rv.feedback && !rv.judge && !rv.mood) continue;
+    L.push('', `■ ${Number(w.slice(5, 7))}월 ${Number(w.slice(8, 10))}일 주`);
+    if (sc?.body) L.push(`시나리오: ${sc.body}`);
+    if (sc?.up) L.push(`시나리오 ▲ 오를 때: ${sc.up}`);
+    if (sc?.down) L.push(`시나리오 ▼ 내릴 때: ${sc.down}`);
+    for (const d of days) {
+      const j = js.find((x) => x.date === d);
+      const dt = ts.filter((t) => t.date === d);
+      const ev = evs.filter((e) => e.date === d).map((e) => e.title);
+      const lines: string[] = [];
+      if (ev.length) lines.push(` 일정: ${ev.join(', ')}`);
+      if (j?.plan) lines.push(` 매매 계획: ${j.plan}`);
+      for (const t of dt) lines.push(` ${t.side === 'buy' ? '매수' : '매도'} ${t.name} ${t.qty}주 ${wonK(t.price)}원${t.reason ? ` · 사유: ${t.reason}` : ''}${t.expect ? ` · 예상 ${DIRK[t.expect] ?? t.expect}${t.actual ? ` → 실제 ${DIRK[t.actual] ?? t.actual}` : ''}` : ''}${t.mood ? ` · 심리: ${MOODK[t.mood] ?? t.mood}` : ''}`);
+      if (j?.mood || j?.moodNote) lines.push(` 오늘의 심리: ${[MOODK[j.mood] ?? '', j.moodNote].filter(Boolean).join(' — ')}`);
+      if (j?.thought) lines.push(` 그날의 생각: ${j.thought.replace(/\n+/g, ' ')}`);
+      if (lines.length) L.push('', mdK(d), ...lines);
+    }
+    if (rv.holdNote || rv.feedback || rv.judge || rv.mood) {
+      L.push('', '돌아보기');
+      if (rv.holdNote) L.push(` 계좌 점검: ${rv.holdNote}`);
+      const jm = [rv.judge ? `판단 ${rv.judge === 'o' ? '맞음' : '틀림'}` : '', rv.mood ? `심리 ${rv.mood === 'keep' ? '지킴' : '흔들림'}` : ''].filter(Boolean).join(' · ');
+      if (jm || rv.feedback) L.push(` 피드백: ${[jm, rv.feedback].filter(Boolean).join(' — ')}`);
+    }
+  }
+  const held = acc.stocks.filter((s) => s.qty > 0);
+  if (held.length) {
+    L.push('', '[지금 보유 종목]');
+    for (const s of held) {
+      const now = s.last?.value ?? s.avg;
+      const p = s.avg ? ((now - s.avg) / s.avg) * 100 : 0;
+      L.push(`${s.name} ${s.qty}주 · 평단 ${wonK(s.avg)}원 · ${p >= 0 ? '▲' : '▼'}${Math.abs(p).toFixed(1)}%`);
+    }
+  }
+  L.push('', '위 일지를 보고 내 매매 습관을 냉정하게 피드백해 줘.', '특히 판단이 틀린 경우와 심리가 흔들린 경우를 나눠서, 반복되는 실수가 있으면 짚어 줘.');
+  return { month, text: L.join('\n') };
 }
 
 /** 일지 목록 (최근순) */

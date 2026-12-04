@@ -1,7 +1,8 @@
 // 모의투자 일지 서버 입구: /api/* 는 여기서, 나머지는 화면 파일
 import { clearCookie, hasPassword, loggedIn, login, sessionCookie, setPassword } from './auth';
-import { getSetting, setSetting, UserError, type Env } from './db';
+import { first, getSetting, setSetting, UserError, type Env } from './db';
 import { econRoute, mockRoute, NONE } from './routes';
+import { autofillIfDue, autoSeen, autoStatus, skipEvent, suggestEvents } from './autofill';
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers } });
@@ -40,6 +41,24 @@ async function api(request: Request, env: Env): Promise<Response> {
     if (path === '/logout' && method === 'POST') return json(ok, 200, { 'Set-Cookie': clearCookie });
     if (!(await loggedIn(env, request))) return json({ error: 'login' }, 401);
 
+    // 시장 값 자동 불러오기(앱을 열 때, 3시간에 한 번) · 이번 주 미국 주요 일정 추천 · 업데이트 소식
+    if (path === '/econ/auto' && method === 'GET') return json((await autofillIfDue(env).catch((e) => console.error('autofill', e)), await autoStatus(env)));
+    if (path === '/econ/auto/seen' && method === 'POST') return json((await autoSeen(env), ok));
+    if (path === '/econ/suggest' && method === 'GET') return json(await suggestEvents(env));
+    if (path === '/econ/suggest/skip' && method === 'POST') return json((await skipEvent(env, b.date, b.title), ok));
+    if (path === '/news' && method === 'GET') {
+      // 업데이트 소식은 '전부터 쓰던 사람'에게만: 처음 열었을 때 적어 둔 게 하나도 없으면(새로 설치) 이번 소식은 본 것으로 표시
+      const seen = await getSetting(env, 'news_seen');
+      if (seen === null) {
+        const used = await first(env, 'SELECT (SELECT COUNT(*) FROM journals) + (SELECT COUNT(*) FROM trades) + (SELECT COUNT(*) FROM econ_values WHERE auto = 0) AS n', [], (r) => Number(r.n));
+        if (!used) {
+          await setSetting(env, 'news_seen', String(q.get('id') ?? '').slice(0, 40));
+          return json({ seen: q.get('id') ?? '' });
+        }
+      }
+      return json({ seen: seen ?? '' });
+    }
+    if (path === '/news/seen' && method === 'POST') return json((await setSetting(env, 'news_seen', String(b.id ?? '').slice(0, 40)), ok));
     for (const route of [econRoute, mockRoute]) {
       const r = await route(env, path, method, b, q);
       if (r !== NONE) return json(r);

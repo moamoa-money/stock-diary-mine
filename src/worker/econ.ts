@@ -20,12 +20,12 @@ const num = (v: unknown) => {
 const weekday = (d: string) => new Date(`${d}T00:00:00Z`).getUTCDay(); // 0 일 … 6 토
 
 export interface EGroup { id: number; name: string; isStock: boolean; sort: number; items: EItem[] }
-export interface EItem { id: number; groupId: number; name: string; link: string; sort: number; hidden: boolean; currency: 'KRW' | 'USD' }
+export interface EItem { id: number; groupId: number; name: string; link: string; sort: number; hidden: boolean; currency: 'KRW' | 'USD'; ticker: string }
 
 async function groups(env: Env, withHidden = false): Promise<EGroup[]> {
   const [gs, is] = await Promise.all([
     all(env, 'SELECT * FROM econ_groups WHERE sort >= 0 ORDER BY sort, id', [], (r) => ({ id: Number(r.id), name: String(r.name), isStock: Number(r.is_stock) === 1, sort: Number(r.sort), items: [] as EItem[] })),
-    all(env, 'SELECT * FROM econ_items ORDER BY sort, id', [], (r) => ({ id: Number(r.id), groupId: Number(r.group_id), name: String(r.name), link: String(r.link ?? ''), sort: Number(r.sort), hidden: Number(r.hidden) === 1, currency: (String(r.currency ?? 'USD') === 'KRW' ? 'KRW' : 'USD') as 'KRW' | 'USD' })),
+    all(env, 'SELECT * FROM econ_items ORDER BY sort, id', [], (r) => ({ id: Number(r.id), groupId: Number(r.group_id), name: String(r.name), link: String(r.link ?? ''), sort: Number(r.sort), hidden: Number(r.hidden) === 1, currency: (String(r.currency ?? 'USD') === 'KRW' ? 'KRW' : 'USD') as 'KRW' | 'USD', ticker: String(r.ticker ?? '') })),
   ]);
   for (const g of gs) g.items = is.filter((i) => i.groupId === g.id && (withHidden || !i.hidden));
   return gs;
@@ -60,7 +60,7 @@ export async function setValue(env: Env, itemId: unknown, dateRaw: unknown, valu
   }
   const v = num(valueRaw);
   if (v === null || v < 0) throw new UserError('숫자로 적어 주세요.');
-  await run(env, 'INSERT INTO econ_values (item_id, date, value, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(item_id, date) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at', [id, date, v, Date.now()]);
+  await run(env, 'INSERT INTO econ_values (item_id, date, value, updated_at, auto) VALUES (?, ?, ?, ?, 0) ON CONFLICT(item_id, date) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, auto = 0', [id, date, v, Date.now()]);
 }
 
 export async function addEvent(env: Env, dateRaw: unknown, title: unknown) {
@@ -349,6 +349,13 @@ export async function saveItem(env: Env, b: Record<string, unknown>) {
   const gid = Number(b.groupId);
   const link = str(b.link, 500);
   if (b.id) {
+    // 야후 기호(자동 불러오기): 보낸 경우에만 바꿈, 비우면 직접 적기
+    if (typeof b.ticker === 'string') {
+      const t = b.ticker.trim().toUpperCase();
+      if (!/^[A-Z0-9.^=-]{0,20}$/.test(t)) throw new UserError('티커는 영어·숫자로 적어 주세요. (예: AAPL, 005930.KS)');
+      await run(env, 'UPDATE econ_items SET ticker = ? WHERE id = ?', [t, Number(b.id)]);
+      return;
+    }
     await run(env, 'UPDATE econ_items SET name = ?, link = ?, currency = COALESCE(?, currency) WHERE id = ?', [name, link, b.currency === 'KRW' || b.currency === 'USD' ? b.currency : null, Number(b.id)]);
     return;
   }
@@ -376,6 +383,14 @@ export async function moveThing(env: Env, kind: unknown, idRaw: unknown, dirRaw:
   if (i < 0 || j < 0 || j >= rows.length) return;
   [rows[i], rows[j]] = [rows[j], rows[i]];
   await env.DB.batch(rows.map((rid, k) => env.DB.prepare(`UPDATE ${table} SET sort = ? WHERE id = ?`).bind(k + 1, rid)));
+}
+
+// 묶음 순서: 손잡이로 끌어 놓은 순서 그대로 저장 (보이는 묶음만)
+export async function orderGroups(env: Env, idsRaw: unknown) {
+  const have = await all(env, 'SELECT id FROM econ_groups WHERE sort >= 0', [], (r) => Number(r.id));
+  const ids = (Array.isArray(idsRaw) ? idsRaw : []).map(Number).filter((x) => have.includes(x));
+  if (ids.length !== have.length) throw new UserError('순서를 저장하지 못했어요. 새로고침 후 다시 해 주세요.');
+  await env.DB.batch(ids.map((id, k) => env.DB.prepare('UPDATE econ_groups SET sort = ? WHERE id = ?').bind(k + 1, id)));
 }
 
 // 기사 모아 보기: 전체 기사 + (키워드를 고르면) 그 낱말이 나온 강의
