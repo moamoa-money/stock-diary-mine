@@ -161,6 +161,8 @@ export function JournalPage({ date, toast }: { date: string | null; toast: Toast
       const { rvHold, rvJudge, rvMood, rvFeedback, ...jf } = f;
       await mi('/journal', { date: day, ...jf, review: { holdNote: rvHold, judge: rvJudge, mood: rvMood, feedback: rvFeedback }, indices: iv, prices: pv });
       setSaved(JSON.stringify([f, iv, pv]));
+      setD((x) => (x ? { ...x, scenario: f.scenario, scenarioUp: f.scenarioUp, scenarioDown: f.scenarioDown } : x));
+      setScEdit(false);
       toast(`${md(day, false)} 일지를 저장했어요`);
     } catch (e) {
       toast((e as Error).message, true);
@@ -232,6 +234,7 @@ export function JournalPage({ date, toast }: { date: string | null; toast: Toast
               <div className="lab sc-head">
                 <span>이번 주 시나리오 <span className="muted small">{md(d.week, false)} 주 · 이벤트별로 오르면/내리면 어떻게 될지</span></span>
                 {read && <button type="button" className="btn small" onClick={() => setScEdit(true)}>고치기</button>}
+                {!read && (f.scenario || f.scenarioUp || f.scenarioDown) && <button type="button" className="btn small primary" onClick={() => void save()}>저장</button>}
               </div>
               {read ? (
                 <div className="sc-read">
