@@ -90,7 +90,7 @@ export function UpdateKit({ upstream, storageKey }: { upstream: string; storageK
         <p className="muted small">새 기능이 생기면 매일 새벽 3시에 내 앱으로 받아 오는 장치. 설치할 때 이 장치가 빠지는 경우가 있어서, 아래에서 한 번만 켜 주면 됨. 적어 둔 기록은 그대로.</p>
       </details>
       <div className="row wrap" style={{ gap: 8, marginTop: 8 }}>
-        <input className="text" style={{ flex: 1, minWidth: 260 }} placeholder="내 깃허브 저장소 주소 (예: https://github.com/내아이디/stock-diary)" value={url} onChange={(e) => (setUrl(e.target.value), setState(''), setCopyFail(false), setCopied(false))} onBlur={() => check(parseRepo(url))} />
+        <input className="text" style={{ flex: 1, minWidth: 260 }} placeholder="내 깃허브 저장소 주소 (예: https://github.com/깃허브아이디/stock-diary)" value={url} onChange={(e) => (setUrl(e.target.value), setState(''), setCopyFail(false), setCopied(false))} onBlur={() => check(parseRepo(url))} />
         <button className="btn primary" disabled={!repo || state === 'on'} onClick={open}>{fix ? '고치러 가기' : '업데이트 장치 만들기'}</button>
       </div>
 
